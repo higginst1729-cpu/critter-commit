@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+import { Store, activeProfile, getHabitat, observeHabitat, adoptPet, feedPet, toggleDecoration } from '../src/state.js';
+import { species, findSpecies, availableDecorations, unlockedSpecies } from '../src/pets.js';
+import { repository, demoRepository } from '../src/git.js';
+import { maybeSync, syncStore } from '../src/github.js';
+import { render } from '../src/screens.js';
+import { runInteractive } from '../src/app.js';
+import { clean } from '../src/terminal.js';
+
+const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+function usage() {
+  console.log(`Critter Commit v${version}
+Small critters. Big commits.
+
+Usage: crittercommit [command] [options]
+
+  visit                        Visit your repository's terrarium
+  adopt [species] [name]       Open the adoption center or adopt directly
+  collection                   See all six species and your collection
+  feed                         Give your adopted critter a treat
+  decorate [decoration]        View or toggle habitat decorations
+  stats                        View contributions and repository milestones
+  sync                         Refresh the GitHub contribution total
+
+  --demo                       Try a sample terrarium without saving anything
+  --no-sync                    Skip automatic GitHub refresh
+  --color / --no-color           Override terminal color detection
+  --snapshot                   Print an ANSI screen for a screenshot or preview
+  --width N --height N         Set snapshot dimensions (112 × 36 by default)
+  -h, --help                   Show this help
+  -v, --version                Show version
+
+Species: gecko, frog, snake, bearded-dragon, skink, tarantula
+Decorations: plant, hide, log, gem, flag, stones
+
+Use arrow keys and Enter to adopt. Press ? for shortcuts, V to visit, and Q to leave.
+GitHub sync uses a signed-in GitHub CLI (gh auth login).
+You can adopt the free leopard gecko offline.
+`);
+}
+
+function options(args) {
+  const flags = { demo: false, noSync: false, snapshot: false, color: null, width: 112, height: 36, help: false, version: false };
+  const words = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index];
+    if (value === '--demo') flags.demo = true;
+    else if (value === '--no-sync') flags.noSync = true;
+    else if (value === '--snapshot') flags.snapshot = true;
+    else if (value === '--color') flags.color = true;
+    else if (value === '--no-color') flags.color = false;
+    else if (value === '-h' || value === '--help') flags.help = true;
+    else if (value === '-v' || value === '--version') flags.version = true;
+    else if (value === '--width' || value === '--height') {
+      const number = Number(args[++index]);
+      if (!Number.isInteger(number) || number < 1 || number > 200) throw new Error(`Invalid ${value}.`);
+      flags[value.slice(2)] = number;
+    } else if (value.startsWith('-')) throw new Error(`Unknown option: ${value}`);
+    else words.push(value);
+  }
+  return { ...flags, command: words[0], args: words.slice(1) };
+}
+
+function plain(store, repo, view, message) {
+  const profile = activeProfile(store.state);
+  const habitat = getHabitat(profile, repo);
+  console.log('CRITTER COMMIT · ' + clean(repo.name));
+  console.log(`${profile.contributions} contributions in the past year · ${unlockedSpecies(profile).length}/6 species unlocked`);
+  if (view === 'collection' || view === 'adopt') {
+    for (const pet of species) {
+      const name = profile.pets[pet.id]?.name;
+      console.log(`  ${pet.id.padEnd(16)} ${name ? 'Adopted · ' + clean(name) : profile.peak >= pet.cost ? 'Available' : `Locked · ${pet.cost} contributions`}`);
+    }
+    console.log('Use crittercommit adopt <species> <name> to adopt directly.');
+  } else if (view === 'decorate') {
+    console.log('Earned decorations:');
+    for (const item of availableDecorations(habitat)) console.log(`  ${item.id} · ${habitat.hidden.includes(item.id) ? 'hidden' : 'shown'}`);
+    console.log('Use crittercommit decorate <decoration> to toggle one.');
+  } else {
+    const pet = findSpecies(habitat.species);
+    const animal = pet && profile.pets[pet.id];
+    console.log(animal ? `${clean(animal.name)} · ${pet.name} · ${animal.treats} treats` : 'Adopt your first pet with crittercommit adopt gecko <name>.');
+    console.log(`${repo.commits} repository commits · ${repo.contributors} contributors`);
+    if (view === 'stats') console.log(`Peak: ${profile.peak} contributions · Last sync: ${profile.syncedAt || 'Never'}`);
+  }
+  if (message) console.log(clean(message));
+}
+
+function main() {
+  const args = options(process.argv.slice(2));
+  if (args.help) return usage();
+  if (args.version) return console.log(version);
+  const commands = ['visit', 'adopt', 'collection', 'feed', 'decorate', 'stats', 'sync'];
+  if (args.command && !commands.includes(args.command)) throw new Error(`Unknown command: ${args.command}. Run crittercommit --help.`);
+  const store = new Store({ demo: args.demo });
+  const repo = args.demo ? demoRepository : repository();
+  if (args.command === 'sync') {
+    console.log(syncStore(store));
+    return;
+  }
+  const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY && !args.snapshot);
+  let message = '';
+  if (!args.noSync && !args.demo && (interactive || args.command === 'adopt' && args.args.length > 0)) {
+    message = maybeSync(store);
+  }
+
+  let view = args.command || (args.demo ? 'adopt' : getHabitat(activeProfile(store.state), repo).species ? 'visit' : 'adopt');
+  if (view === 'adopt' && args.args.length) {
+    const [id, ...name] = args.args;
+    if (!findSpecies(id)) throw new Error('Unknown species. Run crittercommit --help to see the list.');
+    store.update((state) => adoptPet(activeProfile(state), repo, id, name.join(' ')));
+    console.log(`Adopted ${clean(activeProfile(store.state).pets[id].name)} the ${findSpecies(id).name}!`);
+    return;
+  }
+  if (view === 'feed') {
+    let pet;
+    store.update((state) => { pet = feedPet(activeProfile(state), repo); });
+    console.log(`${clean(pet.name)} enjoyed a little treat.`);
+    return;
+  }
+  if (view === 'decorate' && args.args.length) {
+    store.update((state) => toggleDecoration(activeProfile(state), repo, args.args[0]));
+    console.log('Habitat updated.');
+    return;
+  }
+  if (args.args.length) throw new Error('Unexpected argument. Run crittercommit --help.');
+
+  if (args.demo || !args.snapshot && interactive) {
+    store.update((state) => observeHabitat(activeProfile(state), repo));
+  }
+
+  if (args.snapshot) {
+    const initialSelection = view === 'adopt' || view === 'collection'
+      ? Math.max(0, species.findIndex((pet) => pet.id === getHabitat(activeProfile(store.state), repo).species))
+      : 0;
+    const canvas = render({ state: store.state, repo, view, selection: initialSelection, width: args.width, height: args.height, message, demo: store.demo });
+    console.log(canvas.ansi(args.color ?? true));
+  } else if (interactive) {
+    // Start the UI on the preselected animal in the demo's collection.
+    runInteractive({ store, repo, initialView: view, initialMessage: message, useColor: args.color ?? !process.env.NO_COLOR });
+  } else {
+    plain(store, repo, view, message);
+  }
+}
+
+try {
+  main();
+} catch (error) {
+  console.error('Critter Commit: ' + clean(error.message));
+  process.exitCode = 1;
+}
