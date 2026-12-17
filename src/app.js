@@ -1,7 +1,7 @@
 import readline from 'node:readline';
 import { render, gridLayout } from './screens.js';
 import { species, decorations } from './pets.js';
-import { activeProfile, adoptPet, feedPet, toggleDecoration, observeHabitat, getHabitat } from './state.js';
+import { activeProfile, adoptPet, feedPet, buyDecoration, toggleDecoration, observeHabitat, getHabitat } from './state.js';
 import { syncStore } from './github.js';
 import { repository } from './git.js';
 
@@ -31,12 +31,13 @@ export function runInteractive({ store, repo, initialView, initialMessage = '', 
   }
 
   function changeView(next) {
+    const wasDecorationMenu = view === 'shop' || view === 'decorate';
     view = next;
     const profile = activeProfile(store.state);
     const habitat = getHabitat(profile, currentRepo);
     if (next === 'adopt' || next === 'collection') {
       selection = Math.max(0, species.findIndex((pet) => pet.id === habitat.species));
-    } else {
+    } else if (!(wasDecorationMenu && (next === 'shop' || next === 'decorate'))) {
       selection = 0;
     }
     message = '';
@@ -48,12 +49,24 @@ export function runInteractive({ store, repo, initialView, initialMessage = '', 
     message = `Welcome home, ${activeProfile(store.state).pets[pet.id].name}!`;
   }
 
-  function refreshLocal() {
+  function refreshLocal(force = true) {
     store.refresh();
-    if (!store.demo) {
-      currentRepo = repository();
-      store.update((state) => observeHabitat(activeProfile(state), currentRepo));
-    }
+    if (store.demo) return 0;
+    const next = repository();
+    const changed = next.key !== currentRepo.key || next.commits !== currentRepo.commits ||
+      next.contributors !== currentRepo.contributors || next.tag !== currentRepo.tag;
+    currentRepo = next;
+    const profile = activeProfile(store.state);
+    const habitat = getHabitat(profile, next);
+    const needsBaseline = next.isRepo && profile.pets[habitat.species] && habitat.coinHighWater === null;
+    if (!force && !changed && !needsBaseline) return 0;
+    let earned = 0;
+    store.update((state) => {
+      const profile = activeProfile(state);
+      const before = getHabitat(profile, currentRepo).coins;
+      earned = observeHabitat(profile, currentRepo).coins - before;
+    });
+    return earned;
   }
 
   function sync() {
@@ -157,23 +170,32 @@ export function runInteractive({ store, repo, initialView, initialMessage = '', 
           }
         }
       }
-      if (view === 'decorate') {
+      if (view === 'decorate' || view === 'shop') {
         if (key.name === 'up') selection = Math.max(0, selection - 1);
         if (key.name === 'down') selection = Math.min(decorations.length - 1, selection + 1);
         if (key.name === 'return') {
-          store.update((state) => toggleDecoration(activeProfile(state), currentRepo, decorations[selection].id));
-          message = 'Habitat updated.';
+          refreshLocal();
+          const item = decorations[selection];
+          if (view === 'shop') {
+            store.update((state) => buyDecoration(activeProfile(state), currentRepo, item.id));
+            message = `Bought ${item.name}! Press D to place it.`;
+          } else {
+            let placed;
+            store.update((state) => { placed = toggleDecoration(activeProfile(state), currentRepo, item.id); });
+            message = placed ? `${item.name} placed.` : `${item.name} stored in your inventory.`;
+          }
         }
       }
       if (key.name === 'a') changeView('adopt');
       if (key.name === 'c') changeView('collection');
       if (key.name === 'v') changeView('visit');
       if (key.name === 'd') changeView('decorate');
+      if (key.name === 'b') changeView('shop');
       if (key.name === 'i') changeView('stats');
       if (key.name === 's') sync();
       if (key.name === 'r') {
-        refreshLocal();
-        message = 'Local repository and pet refreshed.';
+        const earned = refreshLocal();
+        message = earned ? `+${earned} Critter Coins from new commits!` : 'Local repository and pet refreshed.';
       }
       if (key.name === 'f') {
         let name;
@@ -202,7 +224,10 @@ export function runInteractive({ store, repo, initialView, initialMessage = '', 
       // Atomic saves allow multiple open windows to pick up changes the next
       // time the UI redraws, without requiring a GitHub connection.
       try {
-        store.refresh();
+        if (tick % 14 === 0) {
+          const earned = refreshLocal(false);
+          if (earned) message = `+${earned} Critter Coins from new commits!`;
+        } else store.refresh();
       } catch (error) {
         message = error.message;
       }

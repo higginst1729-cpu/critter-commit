@@ -1,4 +1,4 @@
-import { sprites, availableDecorations } from './pets.js';
+import { sprites, activeEnclosure } from './pets.js';
 
 export function spritePixels(id, frame = 0) {
   const sprite = sprites[id];
@@ -86,7 +86,7 @@ export function habitatPixels(species, habitat, width, height, tick = 0) {
   const scene = new PixelScene(width, height);
   const palette = habitats[species.habitat];
   const ground = height - 5;
-  const visible = new Set(availableDecorations(habitat).filter((item) => !habitat.hidden.includes(item.id)).map((item) => item.id));
+  const visible = new Set(activeEnclosure(habitat).placed);
 
   for (let row = 0; row < ground; row += 1) {
     for (let col = 0; col < width; col += 1) {
@@ -97,13 +97,13 @@ export function habitatPixels(species, habitat, width, height, tick = 0) {
     }
   }
 
-  // A subdued silhouette layer adds depth behind the animal and props.
-  if (species.habitat === 'desert') {
+  // The optional natural backdrop adds depth, but a fresh tank has plain walls.
+  if (visible.has('backdrop') && species.habitat === 'desert') {
     for (let col = 1; col < width - 1; col += 1) {
       const ridge = Math.floor(ground * 0.56 + Math.sin(col * 0.22) * 3 + Math.cos(col * 0.08) * 2);
       scene.rect(col, ridge, 1, Math.max(0, ground - ridge), palette.walls[1]);
     }
-  } else {
+  } else if (visible.has('backdrop')) {
     const branchY = Math.max(5, Math.floor(ground * 0.45));
     for (let offset = 0; offset < 3; offset += 1) {
       scene.line(2, branchY + offset, Math.floor(width * 0.43), 3 + offset, palette.walls[0]);
@@ -133,28 +133,26 @@ export function habitatPixels(species, habitat, width, height, tick = 0) {
   scene.rect(0, 0, 1, height, '#38413d');
   scene.rect(width - 1, 0, 1, height, '#38413d');
 
-  // Permanent, species-appropriate shelter plus repository-earned details.
-  if (species.habitat === 'desert') {
-    rock(scene, 3, ground, 15, palette.stone);
-    scene.rect(width - 10, ground - 9, 3, 9, palette.plant[0]);
-    scene.rect(width - 13, ground - 6, 4, 2, palette.plant[1]);
-    scene.rect(width - 13, ground - 9, 2, 4, palette.plant[1]);
-  } else if (species.habitat === 'arboreal') {
-    scene.rect(width - 13, 2, 8, ground - 1, palette.wood[0]);
-    scene.rect(width - 11, 2, 2, ground - 1, palette.wood[1]);
-    for (let line = 3; line < ground; line += 5) {
-      scene.line(width - 12, line, width - 7, line + 2, palette.wood[2]);
-    }
-    for (const point of [[width - 4, 3], [width - 20, 2], [width - 21, 12]]) {
-      scene.line(width - 15, 7, ...point, '#938e96');
-    }
-    scene.line(width - 20, 5, width - 7, 5, '#938e96');
-    scene.line(width - 19, 9, width - 8, 9, '#938e96');
-  } else {
-    plant(scene, 6, ground, palette.plant, species.habitat === 'tropical');
-    rock(scene, width - 16, ground, 13, palette.stone);
+  // A modest starter shelter is always included. All other scenery is
+  // intentionally absent until purchased and explicitly placed.
+  if (!visible.has('hide')) {
+    rock(scene, 3, ground, 9, palette.stone);
+    scene.rect(6, ground - 2, 3, 2, palette.walls[0]);
+  }
+  if (species.habitat === 'arboreal' && !visible.has('cork')) {
+    scene.rect(width - 8, 5, 3, Math.max(1, ground - 5), palette.wood[0]);
+    scene.rect(width - 7, 5, 1, Math.max(1, ground - 5), palette.wood[1]);
   }
 
+  if (visible.has('cork')) {
+    const x = Math.max(3, width - 21);
+    scene.rect(x, 3, 7, Math.max(1, ground - 3), palette.wood[0]);
+    scene.rect(x + 1, 3, 2, Math.max(1, ground - 3), palette.wood[1]);
+    for (let line = 5; line < ground; line += 5) {
+      scene.line(x + 1, line, x + 5, line + 2, palette.wood[2]);
+    }
+  }
+  if (visible.has('rock')) rock(scene, Math.floor(width * 0.24), ground, 12, palette.stone);
   if (visible.has('plant')) plant(scene, width - 8, ground, palette.plant, true);
   if (visible.has('hide')) hide(scene, 3, ground, palette.wood);
   if (visible.has('log')) {
@@ -173,7 +171,7 @@ export function habitatPixels(species, habitat, width, height, tick = 0) {
     scene.rect(width - 8, 3, 2, 1, '#f3d79d');
   }
   if (visible.has('stones')) {
-    for (let i = 0; i < Math.min(habitat.maxContributors, 5); i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       rock(scene, 3 + i * 5, ground + 2, 4, palette.stone);
     }
   }
@@ -184,6 +182,15 @@ export function habitatPixels(species, habitat, width, height, tick = 0) {
   const x = Math.floor((width - sprite[0].length) / 2);
   const y = Math.max(1, ground - sprite.length + 3 - hop);
   scene.sprite(x, y, sprite);
+
+  if (visible.has('water')) {
+    const dishX = Math.max(2, width - 19);
+    scene.rect(dishX + 1, ground + 1, 8, 1, '#8d9c9a');
+    scene.rect(dishX, ground + 2, 10, 2, '#56706e');
+    scene.rect(dishX + 2, ground + 2, 6, 1, '#61b0c1');
+    scene.rect(dishX + 3, ground + 2, 2, 1, '#a2d8d8');
+    scene.rect(dishX + 1, ground + 3, 8, 1, '#394b4c');
+  }
 
   // A couple of soft details on the enclosure's top rail.
   scene.rect(2, 1, 7, 1, species.habitat === 'desert' ? '#d6a66d' : '#899b7d');
