@@ -4,9 +4,9 @@
 
 **Small critters. Big commits.**
 
-A cozy terminal game where GitHub contributions unlock exotic pixel-art pets. Adopt an animal, name it, and watch its little terrarium grow alongside your Git repositories.
+A cozy terminal game where GitHub contributions unlock exotic pixel-art pets. Adopt an animal, name it, earn Critter Coins with new commits, and design a little terrarium as your Git repository grows.
 
-[Quick start](#quick-start) · [Your critters](#the-adoption-center) · [Controls](#keyboard-controls) · [Ghostty setup](#play-alongside-your-coding-agent)
+[Quick start](#quick-start) · [Your critters](#the-adoption-center) · [Decoration shop](#critter-coins-and-decorations) · [Controls](#keyboard-controls) · [Ghostty setup](#play-alongside-your-coding-agent)
 
 </div>
 
@@ -38,7 +38,7 @@ Want to explore everything before adopting? Run the demo:
 crittercommit --demo --color
 ```
 
-The demo includes 342 example contributions, a sample repository, and two adopted pets. Demo progress lasts for that session. Use the regular command to create a permanent collection.
+The demo includes 342 example contributions, a sample repository, two adopted pets, and 60 sample coins for experimenting in the shop. Try `crittercommit --demo shop` to jump straight to it. Demo progress lasts for that session. Use the regular command to create a permanent collection.
 
 ## Revisit your pet
 
@@ -54,7 +54,7 @@ Or go straight to the terrarium with:
 crittercommit visit
 ```
 
-The game remembers your adopted animal, its name, the treats you've given it, the repository's earned decorations, and your contribution unlocks across terminal sessions. Multiple open game windows in the same repository share the saved pet. Press **V** to revisit it from inside the game.
+The game remembers your adopted animal, its name, the treats you've given it, your purchased decorations, their placement, the repository's coin balance, and your contribution unlocks across terminal sessions. Multiple open game windows in the same repository share the saved pet. Press **V** to revisit it from inside the game.
 
 You can visit a different project and choose which of your adopted critters should live there. When opened outside a Git repository, the game uses your personal terrarium.
 
@@ -108,20 +108,55 @@ Each contribution counts toward species unlocks. Once you've reached a threshold
 
 Every species has its own habitat, original two-frame pixel sprite, behaviors, and coding-themed messages.
 
-## Evolving habitats
+## Critter Coins and decorations
 
-Your repository's local Git history unlocks decorations. Contributions across your GitHub account determine which species you can adopt.
+Every new pet starts in a minimal terrarium with a species-appropriate starter shelter, even inside an established repository. Historical GitHub contributions unlock species; they are not coins and do not automatically fill the habitat.
 
-| Repository milestone | Decoration |
-| --- | --- |
-| 10 commits | Plant |
-| 25 commits | Decorative hide |
-| 50 commits | Driftwood |
-| 100 commits | Milestone trophy |
-| Any version tag | Version flag |
-| Additional contributor | Stepping stones |
+![A new leopard gecko in a simple starter terrarium](docs/starter.png)
 
-Press **R** to refresh repository history after making commits in another pane. Press **D** to show or hide earned decorations. Treats are just for fun, and your critters happily wait for you on quiet days.
+### Earn coins
+
+- **5 Critter Coins per new local repository commit** once you've adopted a pet in that repository.
+- Existing history at adoption is your starting point, so a repository with hundreds of old commits starts with zero coins.
+- Reopen the game or press **R** to collect any new coins immediately. The interactive game checks local history about every 15 seconds.
+- Coins are local to each repository; each adopted species has its own decoration inventory in that repository. Switching pets preserves their separate layouts.
+- Coins come from increases in the repository's all-ref commit count, including commits fetched from collaborators. A saved high-water count prevents repeated refreshes or restoring deleted/rebased history from awarding the same count twice. If history shrinks, earnings resume when its previous high-water count is exceeded.
+- Your personal terrarium outside a Git repository still works, but does not earn commit coins.
+
+Nothing costs real money.
+
+### Shop and decorate
+
+Press **B** to open the shop and use the arrow keys to preview and buy items with **Enter**. Press **D** to open your inventory and **Enter** to place or remove the selected owned item. Buying an item doesn't place it automatically; storing and re-placing it is free.
+
+![The decoration shop with coin prices and a live habitat preview](docs/shop.png)
+
+| Decoration | Coins | New commits |
+| --- | ---: | ---: |
+| Water dish | 5 | 1 |
+| Live plant | 10 | 2 |
+| Basking rock | 10 | 2 |
+| Stepping stones | 15 | 3 |
+| Cave hide | 20 | 4 |
+| Driftwood | 25 | 5 |
+| Cork bark | 30 | 6 |
+| Natural backdrop | 35 | 7 |
+| Version flag | 40 | 8 |
+| Golden trophy | 50 | 10 |
+
+Or buy and place something directly from the shell:
+
+```sh
+crittercommit shop
+crittercommit buy plant
+crittercommit decorate plant
+```
+
+Purchased decorations occupy designed positions within the terrarium. You decide which ones are displayed. Treats are just for fun, and your critters happily wait for you on quiet days.
+
+### Updating from v0.1
+
+Your existing animals, names, treats, and previously unlocked species are preserved. Decorations earned in the old milestone system are grandfathered into your existing habitat's inventory, including any you chose to hide. Your new coin balance starts at zero and your first visit after updating establishes the new commit baseline. New pets get their own undecorated terrariums.
 
 ## Keyboard controls
 
@@ -131,14 +166,15 @@ Press **?** or **H** at any time to open the keyboard guide.
 | --- | --- |
 | Arrow keys | Navigate between animals or decorations |
 | 1–6 | Select an animal |
-| Enter | Adopt, visit, confirm a name, or toggle a decoration |
+| Enter | Adopt, visit, confirm a name, buy an item or place/remove it |
 | V | Visit your repository's pet |
 | A | Open the adoption center |
 | C | View your collection |
 | F | Give your pet a treat |
-| D | Decorate your habitat |
+| B | Open the decoration shop |
+| D | Place or remove owned decorations |
 | I | View contribution and repository statistics |
-| R | Refresh the local repository and saved pet |
+| R | Refresh repository commits and collect new coins |
 | S | Sync GitHub contributions |
 | ? / H | Show or close keyboard help |
 | Esc | Cancel naming or close help; otherwise exit |
@@ -154,11 +190,14 @@ Press **?** or **H** at any time to open the keyboard guide.
 | `crittercommit adopt gecko Mango` | Adopt or select a species directly |
 | `crittercommit collection` | See unlocked and adopted species |
 | `crittercommit feed` | Give the current pet a treat |
-| `crittercommit decorate` | View available decorations |
-| `crittercommit decorate plant` | Toggle a decoration |
+| `crittercommit shop` | Browse the shop and see your coin balance |
+| `crittercommit buy plant` | Buy a plant with your coins |
+| `crittercommit decorate` | Browse your inventory |
+| `crittercommit decorate plant` | Place or remove an owned plant |
 | `crittercommit stats` | View your progress |
 | `crittercommit sync` | Refresh GitHub contributions |
 | `crittercommit --demo visit` | Visit the sample terrarium |
+| `crittercommit --demo shop` | Try the sample decoration shop |
 | `crittercommit --demo --snapshot` | Print a colored screenshot frame |
 | `crittercommit --color` | Force truecolor art |
 | `crittercommit --no-color` | Use monochrome shading |
@@ -168,7 +207,7 @@ Press **?** or **H** at any time to open the keyboard guide.
 
 Species IDs: `gecko`, `frog`, `snake`, `bearded-dragon`, `skink`, `tarantula`.
 
-Decoration IDs: `plant`, `hide`, `log`, `gem`, `flag`, `stones`.
+Decoration IDs: `water`, `plant`, `rock`, `stones`, `hide`, `log`, `cork`, `backdrop`, `flag`, `gem`.
 
 ## Local data and privacy
 
@@ -204,7 +243,7 @@ The original 28×18 pixel sprites are stored in [assets/sprites.json](assets/spr
 - [src/art.js](src/art.js) — pixel-art habitats and animations
 - [src/terminal.js](src/terminal.js) — terminal cell rendering
 - [src/screens.js](src/screens.js) — terminal game screens
-- [src/state.js](src/state.js) — saved collections and repository habitats
+- [src/state.js](src/state.js) — saved collections, coin wallets, and repository habitats
 - [src/github.js](src/github.js) — contribution syncing
 
 Run the tests with:
