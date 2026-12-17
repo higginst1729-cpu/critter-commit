@@ -1,0 +1,43 @@
+{
+  "name": "critter-commit",
+  "version": "0.1.1",
+  "description": "A tiny ecosystem for your Git repository. Unlock exotic pixel pets through GitHub contributions.",
+  "type": "module",
+  "bin": {
+    "crittercommit": "./bin/crittercommit.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "assets",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node bin/crittercommit.js",
+    "demo": "node bin/crittercommit.js --demo",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "keywords": [
+    "git",
+    "github",
+    "terminal",
+    "cli",
+    "pixel-art",
+    "virtual-pet",
+    "reptiles"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/higginst1729-cpu/critter-commit.git"
+  },
+  "homepage": "https://github.com/higginst1729-cpu/critter-commit",
+  "bugs": {
+    "url": "https://github.com/higginst1729-cpu/critter-commit/issues"
+  }
+}
