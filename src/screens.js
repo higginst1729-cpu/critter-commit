@@ -1,5 +1,5 @@
 import { Canvas, colors, clip } from './terminal.js';
-import { species, findSpecies, availableDecorations, decorations, unlockedSpecies } from './pets.js';
+import { species, findSpecies, decorations, unlockedSpecies, activeEnclosure, ownedDecorations, COINS_PER_COMMIT } from './pets.js';
 import { activeProfile, getHabitat } from './state.js';
 import { spritePixels, habitatPixels } from './art.js';
 
@@ -80,38 +80,87 @@ function visit(canvas, profile, repo, tick, message) {
     canvas.write(panelX, panelY + 3, `${repo.commits} repository commits`, colors.text);
     canvas.write(panelX, panelY + 4, `${repo.contributors} contributors`, colors.muted);
     canvas.write(panelX, panelY + 5, `${adopted.treats} treats received`, colors.muted);
-    canvas.write(panelX, panelY + 7, 'HABITAT MILESTONES', colors.green);
-    const earned = availableDecorations(habitat);
-    const shown = decorations.filter((item) => !item.tag && !item.contributors || earned.includes(item));
-    const slots = Math.max(0, Math.min(shown.length, canvas.height - panelY - 13));
-    shown.slice(0, slots).forEach((item, index) => {
-      const unlocked = earned.includes(item);
-      const label = unlocked ? '✓ ' + item.name : `${item.threshold} · ${item.name}`;
-      canvas.write(panelX, panelY + 9 + index, clip(label, panelWidth), unlocked ? colors.green : colors.muted);
-    });
-    if (repo.tag && canvas.height - 5 > panelY + 9 + slots) {
-      canvas.write(panelX, panelY + 10 + slots, clip('Flag: ' + repo.tag, panelWidth), colors.amber);
+    const enclosure = activeEnclosure(habitat);
+    canvas.write(panelX, panelY + 7, 'CRITTER COINS', colors.amber);
+    canvas.write(panelX, panelY + 8, `${habitat.coins} coins available`, colors.text);
+    canvas.write(panelX, panelY + 9, `+${COINS_PER_COMMIT} per new commit`, colors.muted);
+    if (panelY + 11 < canvas.height - 4) {
+      canvas.write(panelX, panelY + 11, 'YOUR DECORATIONS', colors.green);
+      canvas.write(panelX, panelY + 12, `${enclosure.placed.length} placed · ${enclosure.owned.length} owned`, colors.text);
+      const placed = ownedDecorations(habitat).filter(item => enclosure.placed.includes(item.id));
+      const slots = Math.max(0, Math.min(placed.length, canvas.height - panelY - 18));
+      placed.slice(0, slots).forEach((item, index) => {
+        canvas.write(panelX, panelY + 14 + index, clip('✓ ' + item.name, panelWidth), colors.muted);
+      });
+      if (panelY + 14 + slots < canvas.height - 4) {
+        canvas.write(panelX, panelY + 14 + slots, clip('B shop · D decorate', panelWidth), colors.green);
+      }
     }
   } else {
-    canvas.write(panelX, panelY + 1, clip(`${behavior}  ·  ${repo.commits} commits  ·  ${adopted.treats} treats`, panelWidth), colors.muted);
+    canvas.write(panelX, panelY + 1, clip(`${behavior}  ·  ${habitat.coins} coins  ·  ${adopted.treats} treats`, panelWidth), colors.muted);
   }
-  footer(canvas, message || pet.messages[Math.floor(tick / 12) % pet.messages.length], canvas.width >= 76 ? 'A adopt   C collection   F feed   D decorate   I stats   R refresh' : 'A adopt   F feed   D decor   R refresh');
+  footer(canvas, message || pet.messages[Math.floor(tick / 12) % pet.messages.length], canvas.width >= 76 ? 'B shop   D decorate   F feed   A adopt   I stats   R refresh' : 'B shop   D decor   F feed   R refresh');
 }
 
-function decorate(canvas, profile, repo, selection, message) {
-  header(canvas, 'decorate / ' + repo.name, profile);
+function decorationMenu(canvas, profile, repo, selection, message, isShop) {
+  header(canvas, (isShop ? 'decoration shop' : 'decorate') + ' / ' + repo.name, profile);
   const habitat = getHabitat(profile, repo);
-  const earned = availableDecorations(habitat);
-  canvas.write(2, 6, 'Earn decorations through repository milestones.', colors.muted);
-  decorations.forEach((item, index) => {
-    const unlocked = earned.includes(item);
-    const visible = unlocked && !habitat.hidden.includes(item.id);
-    const trigger = item.tag ? 'version tag' : item.contributors ? 'new contributor' : `${item.threshold} commits`;
-    const active = selection === index;
-    const label = `${active ? '›' : ' '} ${visible ? '[✓]' : '[ ]'} ${item.name} — ${unlocked ? (visible ? 'shown' : 'hidden') : trigger}`;
-    canvas.write(2, 8 + index * 2, clip(label, canvas.width - 4), active ? colors.green : unlocked ? colors.text : colors.muted);
+  const pet = findSpecies(habitat.species);
+  const adopted = pet && profile.pets[pet.id];
+  if (!adopted) {
+    canvas.center(2, 8, canvas.width - 4, 'Adopt a critter to start building its home.', colors.green);
+    footer(canvas, message, 'A adopt   V visit');
+    return;
+  }
+  const enclosure = activeEnclosure(habitat);
+  const wide = canvas.width >= 90 && canvas.height >= 28;
+  const listWidth = wide ? Math.floor(canvas.width * 0.48) - 2 : canvas.width - 4;
+  const selected = decorations[Math.max(0, Math.min(decorations.length - 1, selection))];
+  canvas.write(2, 6, clip(`${habitat.coins} Critter Coins · +${COINS_PER_COMMIT}/new commit`, listWidth), colors.amber);
+  canvas.write(2, 7, clip(isShop ? 'Buy items, then press D to place them.' : `${adopted.name}'s items · Enter place/remove`, listWidth), colors.muted);
+  const spacing = canvas.height >= 33 ? 2 : 1;
+  const slots = Math.min(decorations.length, Math.max(1, Math.floor((canvas.height - 14) / spacing)));
+  const start = Math.min(decorations.length - slots, Math.max(0, selection - slots + 1));
+  decorations.slice(start, start + slots).forEach((item, offset) => {
+    const owned = enclosure.owned.includes(item.id);
+    const placed = enclosure.placed.includes(item.id);
+    const active = selection === start + offset;
+    const status = owned ? placed ? 'placed' : 'owned'
+      : isShop ? `${item.price} coins` : `shop · ${item.price}`;
+    const label = `${active ? '›' : ' '} ${placed ? '[✓]' : owned ? '[·]' : '[ ]'} ${item.name}`;
+    const y = 9 + offset * spacing;
+    const statusX = 2 + listWidth - status.length;
+    const textColor = active ? colors.green : owned || isShop && habitat.coins >= item.price ? colors.text : colors.muted;
+    canvas.write(2, y, clip(label, Math.max(1, statusX - 3)), textColor);
+    canvas.write(statusX, y, status, isShop && !owned ? colors.amber : placed ? colors.green : colors.muted);
   });
-  footer(canvas, message, '↑ ↓ select   Enter show/hide   V visit   A adopt');
+  const descriptionY = Math.min(canvas.height - 5, 9 + slots * spacing);
+  if (slots < decorations.length) {
+    canvas.write(2, descriptionY, `${selection + 1}/${decorations.length} · ↑ ↓ browse`, colors.muted);
+  }
+  if (wide) {
+    const x = listWidth + 5;
+    const width = canvas.width - x - 2;
+    const owned = enclosure.owned.includes(selected.id);
+    const placed = enclosure.placed.includes(selected.id);
+    const preview = {
+      ...habitat, enclosures: {
+        ...habitat.enclosures, [habitat.species]: { ...enclosure, placed: [...new Set([...enclosure.placed, selected.id])] },
+      },
+    };
+    canvas.write(x, 6, clip('TERRARIUM PREVIEW', width), colors.green);
+    canvas.write(x, 7, clip(placed ? 'Currently placed' : 'Preview · not placed yet', width), colors.muted);
+    const sceneHeight = Math.min(32, Math.max(20, 2 * (canvas.height - 17)));
+    canvas.pixelImage(x, 9, habitatPixels(pet, preview, width, sceneHeight, 0));
+    const detailY = 10 + sceneHeight / 2;
+    canvas.write(x, detailY, clip(selected.name, width), colors.green);
+    canvas.write(x, detailY + 1, clip(selected.description, width), colors.muted);
+    const detail = owned ? placed ? 'Placed in this habitat' : 'Owned · ready to place' : `${selected.price} coins · ${habitat.coins >= selected.price ? 'Affordable' : 'Keep committing!'}`;
+    canvas.write(x, detailY + 2, clip(detail, width), colors.amber);
+  } else if (slots === decorations.length) {
+    canvas.write(2, descriptionY, clip(selected.description, listWidth), colors.muted);
+  }
+  footer(canvas, message, isShop ? '↑ ↓ select   Enter buy   D decorate   V visit   R refresh' : '↑ ↓ select   Enter place/remove   B shop   V visit   R refresh');
 }
 
 function stats(canvas, profile, repo, account, message) {
@@ -128,7 +177,9 @@ function stats(canvas, profile, repo, account, message) {
     ['Commits', repo.commits],
     ['Contributors', repo.contributors],
     ['Latest version tag', repo.tag || 'None'],
-    ['Decorations earned', availableDecorations(habitat).length],
+    ['Critter Coins', habitat.coins],
+    ['Decorations owned', activeEnclosure(habitat).owned.length],
+    ['Decorations placed', activeEnclosure(habitat).placed.length],
     ['Last sync', profile.syncedAt ? profile.syncedAt.slice(0, 10) : 'Never'],
   ];
   data.forEach(([label, value], index) => {
@@ -146,7 +197,8 @@ function help(canvas, profile) {
     ['A', 'Adoption center'],
     ['C', 'Your collection'],
     ['F', 'Give your pet a treat'],
-    ['D', 'Decorate your habitat'],
+    ['B', 'Open the decoration shop'],
+    ['D', 'Place or remove owned decorations'],
     ['I', 'View statistics'],
     ['R', 'Refresh the local repository and save'],
     ['S', 'Sync GitHub contributions'],
@@ -175,7 +227,7 @@ export function render({ state, repo, view, selection, tick = 0, message = '', n
   }
   if (view === 'adopt' || view === 'collection') adoption(canvas, profile, selection, view, tick, message);
   if (view === 'visit') visit(canvas, profile, repo, tick, message);
-  if (view === 'decorate') decorate(canvas, profile, repo, selection, message);
+  if (view === 'decorate' || view === 'shop') decorationMenu(canvas, profile, repo, selection, message, view === 'shop');
   if (view === 'stats') stats(canvas, profile, repo, state.active === 'guest' ? 'Offline' : '@' + state.active.slice(7), message);
   if (view === 'help') help(canvas, profile);
   if (demo) {

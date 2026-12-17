@@ -1,7 +1,7 @@
 {
   "name": "critter-commit",
-  "version": "0.1.1",
-  "description": "A tiny ecosystem for your Git repository. Unlock exotic pixel pets through GitHub contributions.",
+  "version": "0.2.0",
+  "description": "Adopt exotic pixel pets, earn Critter Coins with Git commits, and decorate their terminal terrariums.",
   "type": "module",
   "bin": {
     "crittercommit": "./bin/crittercommit.js"

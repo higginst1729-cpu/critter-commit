@@ -2,14 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { findSpecies, availableDecorations } from './pets.js';
+import { findSpecies, findDecoration, legacyDecorationIds, COINS_PER_COMMIT } from './pets.js';
+import { demoRepository } from './git.js';
 
 export function emptyProfile() {
   return { contributions: 0, peak: 0, syncedAt: null, pets: {}, habitats: {}, selected: null };
 }
 
 export function emptyState() {
-  return { version: 1, active: 'guest', lastAttempt: null, profiles: { guest: emptyProfile() } };
+  return { version: 2, active: 'guest', lastAttempt: null, profiles: { guest: emptyProfile() } };
 }
 
 export function activeProfile(state) {
@@ -33,8 +34,12 @@ export function recordContributions(state, login, count, date = new Date().toISO
 export function getHabitat(profile, repo) {
   return profile.habitats[repo.key] ?? {
     species: profile.selected, maxCommits: repo.commits, maxContributors: repo.contributors,
-    tag: repo.tag, hidden: [],
+    tag: repo.tag, coins: 0, coinHighWater: null, enclosures: {},
   };
+}
+
+function ensureEnclosure(habitat) {
+  return habitat.enclosures[habitat.species] ??= { owned: [], placed: [] };
 }
 
 export function observeHabitat(profile, repo) {
@@ -42,6 +47,15 @@ export function observeHabitat(profile, repo) {
   habitat.maxCommits = Math.max(habitat.maxCommits, repo.commits);
   habitat.maxContributors = Math.max(habitat.maxContributors, repo.contributors);
   habitat.tag = repo.tag || habitat.tag;
+  if (habitat.species && profile.pets[habitat.species]) {
+    ensureEnclosure(habitat);
+    if (repo.isRepo) {
+      if (habitat.coinHighWater !== null && repo.commits > habitat.coinHighWater) {
+        habitat.coins += (repo.commits - habitat.coinHighWater) * COINS_PER_COMMIT;
+      }
+      habitat.coinHighWater = Math.max(habitat.coinHighWater ?? 0, repo.commits);
+    }
+  }
   profile.habitats[repo.key] = habitat;
   return habitat;
 }
@@ -49,33 +63,79 @@ export function observeHabitat(profile, repo) {
 export function adoptPet(profile, repo, id, name) {
   const pet = findSpecies(id);
   if (!pet || profile.peak < pet.cost) throw new Error('That species is currently locked.');
+  // Observe before changing selection, so visiting a previously adopted pet
+  // credits any outstanding commits to this repository's shared wallet.
+  const habitat = observeHabitat(profile, repo);
   if (!profile.pets[id]) {
     const clean = String(name || pet.defaultName).replace(/[^\p{L}\p{N} _.'-]/gu, '').trim().slice(0, 24);
     if (!clean) throw new Error('Choose a name for your critter.');
     profile.pets[id] = { name: clean, adoptedAt: new Date().toISOString(), treats: 0 };
   }
   profile.selected = id;
-  observeHabitat(profile, repo).species = id;
+  habitat.species = id;
+  ensureEnclosure(habitat);
+  if (repo.isRepo && habitat.coinHighWater === null) habitat.coinHighWater = repo.commits;
   return profile.pets[id];
 }
 
 export function feedPet(profile, repo) {
-  const pet = profile.pets[getHabitat(profile, repo).species];
+  const habitat = observeHabitat(profile, repo);
+  const pet = profile.pets[habitat.species];
   if (!pet) throw new Error('Adopt a critter first.');
   pet.treats += 1;
   return pet;
 }
 
+export function buyDecoration(profile, repo, id) {
+  const item = findDecoration(id);
+  if (!item) throw new Error('Unknown decoration. Run crittercommit shop to see the catalog.');
+  const habitat = observeHabitat(profile, repo);
+  if (!profile.pets[habitat.species]) throw new Error('Adopt a critter first.');
+  const enclosure = ensureEnclosure(habitat);
+  if (enclosure.owned.includes(id)) throw new Error('Already owned. Open Decorate to place it.');
+  if (habitat.coins < item.price) {
+    const needed = item.price - habitat.coins;
+    throw new Error(`Need ${needed} more coins (${Math.ceil(needed / COINS_PER_COMMIT)} new commits).`);
+  }
+  habitat.coins -= item.price;
+  enclosure.owned.push(id);
+  return item;
+}
+
 export function toggleDecoration(profile, repo, id) {
   const habitat = observeHabitat(profile, repo);
-  if (!availableDecorations(habitat).some((item) => item.id === id)) {
-    throw new Error('Earn this decoration by reaching its repository milestone.');
+  if (!profile.pets[habitat.species]) throw new Error('Adopt a critter first.');
+  const enclosure = ensureEnclosure(habitat);
+  if (!enclosure.owned.includes(id)) throw new Error('Buy this decoration in the shop first.');
+  if (enclosure.placed.includes(id)) {
+    enclosure.placed = enclosure.placed.filter((placed) => placed !== id);
+    return false;
   }
-  if (habitat.hidden.includes(id)) {
-    habitat.hidden = habitat.hidden.filter((hidden) => hidden !== id);
-  } else {
-    habitat.hidden.push(id);
+  enclosure.placed.push(id);
+  return true;
+}
+
+export function migrateState(state) {
+  if (state.version === 1) {
+    for (const profile of Object.values(state.profiles)) {
+      for (const habitat of Object.values(profile.habitats)) {
+        const legacy = legacyDecorationIds(habitat);
+        habitat.coins = 0;
+        // Never award historical commits as coins on an existing save.
+        habitat.coinHighWater = null;
+        habitat.enclosures = {};
+        if (profile.pets[habitat.species]) {
+          habitat.enclosures[habitat.species] = {
+            owned: legacy,
+            placed: legacy.filter(id => !(habitat.hidden || []).includes(id)),
+          };
+        }
+        delete habitat.hidden;
+      }
+    }
+    state.version = 2;
   }
+  return state;
 }
 
 export function demoState() {
@@ -85,6 +145,12 @@ export function demoState() {
   profile.pets.gecko = { name: 'Pebble', adoptedAt: '2026-01-01', treats: 3 };
   profile.pets.skink = { name: 'Indie', adoptedAt: '2026-01-01', treats: 5 };
   profile.selected = 'skink';
+  const habitat = observeHabitat(profile, demoRepository);
+  habitat.coins = 60;
+  habitat.enclosures.skink = {
+    owned: ['plant', 'hide', 'log', 'backdrop', 'water'],
+    placed: ['plant', 'hide', 'log', 'backdrop', 'water'],
+  };
   return state;
 }
 
@@ -99,10 +165,10 @@ export class Store {
   read() {
     try {
       const state = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (state.version !== 1 || !state.profiles || !state.profiles[state.active]) {
+      if (![1, 2].includes(state.version) || !state.profiles || !state.profiles[state.active]) {
         throw new Error('Unsupported save format.');
       }
-      return state;
+      return migrateState(state);
     } catch (error) {
       if (error.code === 'ENOENT') return emptyState();
       throw new Error(`Could not read ${this.file}: ${error.message}. Your save was preserved.`);
