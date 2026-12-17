@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { Store, emptyState, activeProfile, recordContributions, adoptPet, feedPet, getHabitat, observeHabitat, toggleDecoration } from '../src/state.js';
-import { species, availableDecorations, unlockedSpecies } from '../src/pets.js';
+import { Store, emptyState, activeProfile, recordContributions, adoptPet, feedPet, getHabitat, observeHabitat, buyDecoration, toggleDecoration } from '../src/state.js';
+import { species, activeEnclosure, unlockedSpecies, COINS_PER_COMMIT } from '../src/pets.js';
 import { repository, demoRepository } from '../src/git.js';
 import { parseContributions, syncStore } from '../src/github.js';
 import { render } from '../src/screens.js';
@@ -50,18 +50,77 @@ test('adoption is gated, repository selection is independent, and treats are pre
   assert.equal(signedIn.pets.skink.name, 'Indie');
 });
 
-test('milestones persist and decorations can be hidden or restored', () => {
+test('old repositories start empty and only new commits award coins', () => {
   const profile = activeProfile(emptyState());
-  const habitat = observeHabitat(profile, demoRepository);
-  assert.equal(availableDecorations(habitat).length, 6);
-  observeHabitat(profile, { ...demoRepository, commits: 4, contributors: 1, tag: '' });
-  assert.equal(habitat.maxCommits, 112);
-  assert.equal(habitat.tag, 'v1.0.0');
-  toggleDecoration(profile, demoRepository, 'hide');
-  assert.deepEqual(habitat.hidden, ['hide']);
-  toggleDecoration(profile, demoRepository, 'hide');
-  assert.deepEqual(habitat.hidden, []);
-  assert.throws(() => toggleDecoration(profile, personal, 'gem'), /milestone/);
+  observeHabitat(profile, demoRepository);
+  observeHabitat(profile, { ...demoRepository, commits: 120 });
+  adoptPet(profile, { ...demoRepository, commits: 120 }, 'gecko', 'Pebble');
+  const habitat = getHabitat(profile, demoRepository);
+  assert.deepEqual(activeEnclosure(habitat), { owned: [], placed: [] });
+  assert.equal(habitat.coins, 0);
+  assert.equal(habitat.coinHighWater, 120);
+  observeHabitat(profile, { ...demoRepository, commits: 122 });
+  assert.equal(habitat.coins, 2 * COINS_PER_COMMIT);
+  observeHabitat(profile, { ...demoRepository, commits: 122 });
+  observeHabitat(profile, { ...demoRepository, commits: 110 });
+  observeHabitat(profile, { ...demoRepository, commits: 122 });
+  assert.equal(habitat.coins, 10, 'Repeated refreshes and rewrites cannot double-award the same count');
+  observeHabitat(profile, { ...demoRepository, commits: 123 });
+  assert.equal(habitat.coins, 15);
+  assert.equal(habitat.maxCommits, 123);
+});
+
+test('purchase, placement, removal and switching pets use the repository wallet without resetting inventory', () => {
+  const state = emptyState();
+  recordContributions(state, 'test', 500);
+  const profile = activeProfile(state);
+  adoptPet(profile, demoRepository, 'gecko', 'Pebble');
+  const repo = { ...demoRepository, commits: 116 };
+  const habitat = observeHabitat(profile, repo);
+  assert.equal(habitat.coins, 20);
+  assert.throws(() => toggleDecoration(profile, repo, 'hide'), /shop/);
+  assert.throws(() => buyDecoration(profile, repo, 'gem'), /more coins/);
+  buyDecoration(profile, repo, 'plant');
+  assert.equal(habitat.coins, 10);
+  assert.deepEqual(activeEnclosure(habitat), { owned: ['plant'], placed: [] });
+  assert.throws(() => buyDecoration(profile, repo, 'plant'), /Already owned/);
+  assert.equal(toggleDecoration(profile, repo, 'plant'), true);
+  assert.deepEqual(activeEnclosure(habitat).placed, ['plant']);
+  assert.equal(toggleDecoration(profile, repo, 'plant'), false);
+  assert.equal(habitat.coins, 10, 'Removing an item neither refunds nor consumes coins');
+  toggleDecoration(profile, repo, 'plant');
+  adoptPet(profile, repo, 'skink', 'Indie');
+  assert.deepEqual(activeEnclosure(habitat), { owned: [], placed: [] });
+  assert.equal(habitat.coins, 10);
+  adoptPet(profile, repo, 'gecko', 'Pebble');
+  assert.deepEqual(activeEnclosure(habitat), { owned: ['plant'], placed: ['plant'] });
+  const other = { ...demoRepository, key: 'other-repo' };
+  adoptPet(profile, other, 'gecko', 'Pebble');
+  assert.equal(getHabitat(profile, other).coins, 0);
+  assert.deepEqual(activeEnclosure(getHabitat(profile, other)), { owned: [], placed: [] });
+});
+
+test('version 1 saves keep pets, treats and previously earned decorations on upgrade', (t) => {
+  const directory = temporary(t);
+  const old = { version: 1, active: 'guest', lastAttempt: null, profiles: {
+    guest: { contributions: 0, peak: 0, syncedAt: null, selected: 'gecko',
+      pets: { gecko: { name: 'Mango', adoptedAt: '2026-01-01', treats: 9 } },
+      habitats: { [demoRepository.key]: { species: 'gecko', maxCommits: 112, maxContributors: 3, tag: 'v1.0.0', hidden: ['plant'] } }
+    }
+  }};
+  fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify(old));
+  const store = new Store({ directory });
+  assert.equal(store.state.version, 2);
+  const profile = activeProfile(store.state);
+  assert.equal(profile.pets.gecko.name, 'Mango');
+  assert.equal(profile.pets.gecko.treats, 9);
+  const enclosure = activeEnclosure(getHabitat(profile, demoRepository));
+  assert.deepEqual(enclosure.owned, ['plant','hide','log','gem','flag','stones']);
+  assert(!enclosure.placed.includes('plant'));
+  store.update(s => observeHabitat(activeProfile(s), { ...demoRepository, commits: 140 }));
+  assert.equal(getHabitat(activeProfile(store.state), demoRepository).coins, 0);
+  store.update(s => observeHabitat(activeProfile(s), { ...demoRepository, commits: 142 }));
+  assert.equal(getHabitat(activeProfile(new Store({ directory }).state), demoRepository).coins, 10);
 });
 
 test('local saves survive reopening, and demo mode never touches a save', (t) => {
@@ -127,8 +186,8 @@ test('repository reader observes commits and tags, including nested directories'
 test('every sprite and screen renders within normal terminal dimensions', () => {
   const state = new Store({ demo: true }).state;
   for (const [width, height] of [[112, 36], [79, 24], [36, 23], [20, 10]]) {
-    for (const view of ['adopt', 'collection', 'visit', 'stats', 'decorate', 'help']) {
-      for (const selection of [0, 5]) {
+    for (const view of ['adopt', 'collection', 'visit', 'stats', 'shop', 'decorate', 'help']) {
+      for (const selection of (view === 'shop' || view === 'decorate') ? [0, 5, 9] : [0, 5]) {
         const canvas = render({ state, repo: demoRepository, view, selection, width, height });
         assert.equal(canvas.cells.length, height);
         assert(canvas.cells.every(row => row.length === width));
@@ -186,4 +245,46 @@ test('open stores refresh a shared repository pet and treats without losing thei
   first.refresh();
   assert.equal(activeProfile(first.state).pets.gecko.treats, 1);
   assert.equal(activeProfile(first.state).pets.gecko.name, 'Mango');
+});
+
+test('CLI earns coins on new commits, purchases and places a fixture across terminals', (t) => {
+  const directory = temporary(t);
+  const env = { ...process.env, CRITTER_COMMIT_HOME: path.join(directory, 'save'),
+    GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid',
+    GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid' };
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: directory, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const cliRun = (...args) => spawnSync(process.execPath, [cli, ...args, '--no-sync'], { cwd: directory, env, encoding: 'utf8' });
+  git('init', '-q');
+  git('commit', '--allow-empty', '-m', 'old history');
+  assert.equal(cliRun('adopt', 'gecko', 'Mango').status, 0);
+  assert.match(cliRun('shop').stdout, /0 Critter Coins/);
+  git('commit', '--allow-empty', '-m', 'new change');
+  git('commit', '--allow-empty', '-m', 'another change');
+  assert.match(cliRun('shop').stdout, /10 Critter Coins/);
+  assert.equal(cliRun('buy', 'plant').status, 0);
+  assert.equal(cliRun('buy', 'plant').status, 1);
+  assert.match(cliRun('shop').stdout, /0 Critter Coins/);
+  assert.match(cliRun('decorate').stdout, /Live plant · owned/);
+  assert.equal(cliRun('decorate', 'plant').status, 0);
+  assert.match(cliRun('decorate').stdout, /Live plant · placed/);
+  assert.equal(cliRun('decorate', 'plant').status, 0);
+  assert.match(cliRun('decorate').stdout, /Live plant · owned/);
+});
+
+test('simultaneous windows cannot double credit or overspend the same wallet', (t) => {
+  const directory = temporary(t);
+  const first = new Store({ directory });
+  const second = new Store({ directory });
+  first.update(s => adoptPet(activeProfile(s), demoRepository, 'gecko', 'Mango'));
+  const repo = { ...demoRepository, commits: 114 };
+  first.update(s => observeHabitat(activeProfile(s), repo));
+  second.update(s => observeHabitat(activeProfile(s), repo));
+  first.update(s => buyDecoration(activeProfile(s), repo, 'plant'));
+  assert.throws(() => second.update(s => buyDecoration(activeProfile(s), repo, 'rock')), /more coins/);
+  second.refresh();
+  assert.equal(getHabitat(activeProfile(second.state), repo).coins, 0);
+  assert.deepEqual(activeEnclosure(getHabitat(activeProfile(second.state), repo)).owned, ['plant']);
 });
