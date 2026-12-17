@@ -21,6 +21,14 @@ You'll need Node.js 20 or newer. Git is used to recognize your repositories, and
 **Install once** from any directory:
 
 ```sh
+npm install -g critter-commit
+```
+
+[View Critter Commit on npm](https://www.npmjs.com/package/critter-commit).
+
+You can also install the latest development version directly from GitHub:
+
+```sh
 npm install -g git+https://github.com/higginst1729-cpu/critter-commit.git
 ```
 
@@ -231,7 +239,7 @@ If you already have a local checkout and want to keep developing it, run `npm li
 
 You can also run `node bin/crittercommit.js --demo --color` from the checkout. If you want to play from another repository without installing, use the absolute path to the executable from that project's terminal.
 
-Install updates from GitHub by running the quick-start installation command again.
+To update the published npm version, run `npm install -g critter-commit@latest`. To update from GitHub, rerun the GitHub installation command.
 
 ## Contributing
 
