@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
-import { Store, activeProfile, getHabitat, observeHabitat, adoptPet, feedPet, toggleDecoration } from '../src/state.js';
-import { species, findSpecies, availableDecorations, unlockedSpecies } from '../src/pets.js';
+import { Store, activeProfile, getHabitat, observeHabitat, adoptPet, feedPet, buyDecoration, toggleDecoration } from '../src/state.js';
+import { species, findSpecies, decorations, activeEnclosure, COINS_PER_COMMIT, unlockedSpecies } from '../src/pets.js';
 import { repository, demoRepository } from '../src/git.js';
 import { maybeSync, syncStore } from '../src/github.js';
 import { render } from '../src/screens.js';
@@ -20,7 +20,9 @@ Usage: crittercommit [command] [options]
   adopt [species] [name]       Open the adoption center or adopt directly
   collection                   See all six species and your collection
   feed                         Give your adopted critter a treat
-  decorate [decoration]        View or toggle habitat decorations
+  shop                         Browse decorations and coin balance
+  buy <decoration>             Buy a decoration with Critter Coins
+  decorate [decoration]        Place or remove an owned decoration
   stats                        View contributions and repository milestones
   sync                         Refresh the GitHub contribution total
 
@@ -33,9 +35,10 @@ Usage: crittercommit [command] [options]
   -v, --version                Show version
 
 Species: gecko, frog, snake, bearded-dragon, skink, tarantula
-Decorations: plant, hide, log, gem, flag, stones
+Decorations: water, plant, rock, stones, hide, log, cork, backdrop, flag, gem
 
-Use arrow keys and Enter to adopt. Press ? for shortcuts, V to visit, and Q to leave.
+Use arrow keys and Enter to adopt. Press B for shop, D to decorate, ? for shortcuts.
+Earn 5 Critter Coins per new repository commit after adoption.
 GitHub sync uses a signed-in GitHub CLI (gh auth login).
 You can adopt the free leopard gecko offline.
 `);
@@ -74,15 +77,25 @@ function plain(store, repo, view, message) {
       console.log(`  ${pet.id.padEnd(16)} ${name ? 'Adopted · ' + clean(name) : profile.peak >= pet.cost ? 'Available' : `Locked · ${pet.cost} contributions`}`);
     }
     console.log('Use crittercommit adopt <species> <name> to adopt directly.');
-  } else if (view === 'decorate') {
-    console.log('Earned decorations:');
-    for (const item of availableDecorations(habitat)) console.log(`  ${item.id} · ${habitat.hidden.includes(item.id) ? 'hidden' : 'shown'}`);
-    console.log('Use crittercommit decorate <decoration> to toggle one.');
+  } else if (view === 'decorate' || view === 'shop') {
+    const enclosure = activeEnclosure(habitat);
+    console.log(`${habitat.coins} Critter Coins · +${COINS_PER_COMMIT} per new repository commit`);
+    if (!profile.pets[habitat.species]) {
+      console.log('Adopt a critter first to start building its home.');
+    } else {
+      for (const item of decorations) {
+        const status = enclosure.placed.includes(item.id) ? 'placed'
+          : enclosure.owned.includes(item.id) ? 'owned' : `${item.price} coins`;
+        console.log(`  ${item.id.padEnd(12)} ${item.name} · ${status}`);
+      }
+      console.log(view === 'shop' ? 'Use crittercommit buy <decoration> to purchase an item.'
+        : 'Use crittercommit decorate <decoration> to place or remove an owned item.');
+    }
   } else {
     const pet = findSpecies(habitat.species);
     const animal = pet && profile.pets[pet.id];
     console.log(animal ? `${clean(animal.name)} · ${pet.name} · ${animal.treats} treats` : 'Adopt your first pet with crittercommit adopt gecko <name>.');
-    console.log(`${repo.commits} repository commits · ${repo.contributors} contributors`);
+    console.log(`${repo.commits} repository commits · ${repo.contributors} contributors · ${habitat.coins} Critter Coins`);
     if (view === 'stats') console.log(`Peak: ${profile.peak} contributions · Last sync: ${profile.syncedAt || 'Never'}`);
   }
   if (message) console.log(clean(message));
@@ -92,12 +105,13 @@ function main() {
   const args = options(process.argv.slice(2));
   if (args.help) return usage();
   if (args.version) return console.log(version);
-  const commands = ['visit', 'adopt', 'collection', 'feed', 'decorate', 'stats', 'sync'];
+  const commands = ['visit', 'adopt', 'collection', 'feed', 'shop', 'buy', 'decorate', 'stats', 'sync'];
   if (args.command && !commands.includes(args.command)) throw new Error(`Unknown command: ${args.command}. Run crittercommit --help.`);
   const store = new Store({ demo: args.demo });
   const repo = args.demo ? demoRepository : repository();
   if (args.command === 'sync') {
     console.log(syncStore(store));
+    store.update((state) => observeHabitat(activeProfile(state), repo));
     return;
   }
   const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY && !args.snapshot);
@@ -120,14 +134,23 @@ function main() {
     console.log(`${clean(pet.name)} enjoyed a little treat.`);
     return;
   }
+  if (view === 'buy' || view === 'shop' && args.args.length) {
+    if (args.args.length !== 1) throw new Error('Use crittercommit buy <decoration>.');
+    let item;
+    store.update((state) => { item = buyDecoration(activeProfile(state), repo, args.args[0]); });
+    console.log(`Bought ${item.name} for ${item.price} coins. Use crittercommit decorate ${item.id} to place it.`);
+    return;
+  }
   if (view === 'decorate' && args.args.length) {
-    store.update((state) => toggleDecoration(activeProfile(state), repo, args.args[0]));
-    console.log('Habitat updated.');
+    if (args.args.length !== 1) throw new Error('Use crittercommit decorate <decoration>.');
+    let placed;
+    store.update((state) => { placed = toggleDecoration(activeProfile(state), repo, args.args[0]); });
+    console.log(placed ? 'Decoration placed.' : 'Decoration stored in your inventory.');
     return;
   }
   if (args.args.length) throw new Error('Unexpected argument. Run crittercommit --help.');
 
-  if (args.demo || !args.snapshot && interactive) {
+  if (args.demo || !args.snapshot) {
     store.update((state) => observeHabitat(activeProfile(state), repo));
   }
 
